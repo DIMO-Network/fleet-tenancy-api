@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	shttp "github.com/DIMO-Network/shared/pkg/http"
@@ -15,10 +17,48 @@ import (
 
 const accountsAPITimeout = 60 * time.Second
 
+// The Accounts service's server-to-server routes. They replaced v1's
+// GET /api/account and POST /api/shared/account/email, which accounts removed
+// (DIMO-Network/accounts#76), with the same success bodies: the lookup answers
+// 200 and the shared create 201.
+const (
+	accountsLookupPath = "/api/v2/server/accounts"
+	sharedAccountsPath = "/api/v2/server/shared-accounts"
+)
+
+const (
+	// lookupAttempts and lookupRetryDelay keep the retry the lookups had on
+	// shttp.WithRetry(3): a transport failure or a 5xx is tried again, after
+	// 500ms and then a second; every 4xx is an answer.
+	lookupAttempts   = 3
+	lookupRetryDelay = 500 * time.Millisecond
+
+	// defaultRetryAfter is the wait reported for a 429 with no usable
+	// Retry-After. Accounts always sends one; this only covers a proxy's 429.
+	defaultRetryAfter = 5 * time.Second
+)
+
 // ErrAccountNotFound is the Accounts service's 404: no account exists for the
 // email. Provisioning distinguishes it from every other failure — this one
 // means "create it", the rest mean "stop".
 var ErrAccountNotFound = errors.New("account not found")
+
+// RateLimitedError is the Accounts service's 429 on a lookup. Its server routes
+// allow 60 requests a minute per IP per route, unless the caller's license is
+// on the route's allowlist (ACCOUNT_LOOKUP_ALLOWED_JWT_CALLER_ADDRESSES for
+// lookups). RetryAfter is what its Retry-After header said: the seconds left in
+// the current one-minute window.
+//
+// The gateway reports the wait rather than sleeping through it. It has no
+// context, and the request path's lookups run under a three-second budget that
+// a minute's sleep would blow; the caller that holds the context decides.
+type RateLimitedError struct {
+	RetryAfter time.Duration
+}
+
+func (e *RateLimitedError) Error() string {
+	return fmt.Sprintf("accounts-api rate limited the request (429); retry after %s", e.RetryAfter)
+}
 
 // AccountsAPI is the slice of the DIMO Accounts service this service needs:
 // resolve an email to a wallet (creating the account when it does not exist)
@@ -32,18 +72,21 @@ type AccountsAPI interface {
 	// GetAccountByEmail resolves an email to its account. developerJWT is
 	// required: the Accounts service only echoes walletAddress (the Extended
 	// response) to allowlisted developer-license callers, and an account
-	// without a wallet is useless to a membership write.
+	// without a wallet is useless to a membership write. A 429 comes back as
+	// *RateLimitedError.
 	GetAccountByEmail(email, developerJWT string) (*Account, error)
 	// CreateAccount registers a new account for the email, associating
 	// providedSignerAddress — the acting tenant's signer — so the tenant can
 	// operate on the account's kernel. The Accounts service requires the
-	// developer JWT on this endpoint.
+	// developer JWT on this endpoint, from a license on its
+	// SHARED_ACCOUNT_ALLOWED_JWT_CALLER_ADDRESSES.
 	CreateAccount(email, providedSignerAddress, developerJWT string) (*Account, error)
 	// GetAccountByWallet reads an account by its wallet address, for the
 	// signing-authority check behind vehicle sharing. Returns
 	// ErrAccountNotFound when the wallet has no DIMO account — which is a
 	// normal answer, not a failure: a vehicle can be owned by any address,
-	// including one that never went through accounts-api.
+	// including one that never went through accounts-api. A 429 comes back as
+	// *RateLimitedError.
 	GetAccountByWallet(wallet, developerJWT string) (*Account, error)
 }
 
@@ -65,12 +108,19 @@ type Account struct {
 type accountsAPIService struct {
 	baseURL url.URL
 	logger  zerolog.Logger
+	// client serves the lookups; the create still goes through shttp.
+	client *http.Client
+	// retryDelay is lookupRetryDelay, held on the instance so a test can
+	// retry a 5xx without waiting a second and a half.
+	retryDelay time.Duration
 }
 
 func NewAccountsAPIService(logger *zerolog.Logger, baseURL url.URL) AccountsAPI {
 	return &accountsAPIService{
-		baseURL: baseURL,
-		logger:  logger.With().Str("component", "accounts-api").Logger(),
+		baseURL:    baseURL,
+		logger:     logger.With().Str("component", "accounts-api").Logger(),
+		client:     &http.Client{Timeout: accountsAPITimeout},
+		retryDelay: lookupRetryDelay,
 	}
 }
 
@@ -82,20 +132,11 @@ func (a *accountsAPIService) GetAccountByEmail(email, developerJWT string) (*Acc
 		return nil, fmt.Errorf("ACCOUNTS_API_ENDPOINT is not configured")
 	}
 
-	headers := map[string]string{"Authorization": "Bearer " + developerJWT}
-	hcw, _ := shttp.NewClientWrapper(a.baseURL.String(), "", accountsAPITimeout, headers, true, shttp.WithRetry(3))
-
-	q := url.Values{}
-	q.Add("email", email)
-	resp, err := hcw.ExecuteRequest("/api/account?"+q.Encode(), "GET", nil)
-	if err != nil {
-		var respErr shttp.ResponseError
-		if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
-			return nil, ErrAccountNotFound
-		}
-		return nil, fmt.Errorf("accounts-api GET /api/account: %w", err)
+	acct, err := a.lookup(url.Values{"email": {email}}, developerJWT)
+	if err != nil && !errors.Is(err, ErrAccountNotFound) {
+		return nil, fmt.Errorf("accounts-api GET %s: %w", accountsLookupPath, err)
 	}
-	return decodeAccount(resp.Body)
+	return acct, err
 }
 
 func (a *accountsAPIService) CreateAccount(email, providedSignerAddress, developerJWT string) (*Account, error) {
@@ -109,6 +150,7 @@ func (a *accountsAPIService) CreateAccount(email, providedSignerAddress, develop
 	headers := map[string]string{"Authorization": "Bearer " + developerJWT}
 	hcw, _ := shttp.NewClientWrapper(a.baseURL.String(), "", accountsAPITimeout, headers, true, shttp.WithRetry(3))
 
+	// No phone: the route refuses one (400) unless it is null or left out.
 	payload, err := json.Marshal(map[string]string{
 		"email":                 email,
 		"providedSignerAddress": providedSignerAddress,
@@ -116,9 +158,11 @@ func (a *accountsAPIService) CreateAccount(email, providedSignerAddress, develop
 	if err != nil {
 		return nil, err
 	}
-	resp, err := hcw.ExecuteRequest("/api/shared/account/email", "POST", payload)
+	// Success is 201, which shttp takes as it takes any 2xx. A taken email is
+	// 409 (v1 answered 400); either is a failure here, as it was.
+	resp, err := hcw.ExecuteRequest(sharedAccountsPath, "POST", payload)
 	if err != nil {
-		return nil, fmt.Errorf("accounts-api POST /api/shared/account/email: %w", err)
+		return nil, fmt.Errorf("accounts-api POST %s: %w", sharedAccountsPath, err)
 	}
 	return decodeAccount(resp.Body)
 }
@@ -131,20 +175,75 @@ func (a *accountsAPIService) GetAccountByWallet(wallet, developerJWT string) (*A
 		return nil, fmt.Errorf("ACCOUNTS_API_ENDPOINT is not configured")
 	}
 
-	headers := map[string]string{"Authorization": "Bearer " + developerJWT}
-	hcw, _ := shttp.NewClientWrapper(a.baseURL.String(), "", accountsAPITimeout, headers, true, shttp.WithRetry(3))
-
-	q := url.Values{}
-	q.Add("walletAddress", wallet)
-	resp, err := hcw.ExecuteRequest("/api/account?"+q.Encode(), "GET", nil)
-	if err != nil {
-		var respErr shttp.ResponseError
-		if errors.As(err, &respErr) && respErr.StatusCode == http.StatusNotFound {
-			return nil, ErrAccountNotFound
-		}
-		return nil, fmt.Errorf("accounts-api GET /api/account by wallet: %w", err)
+	acct, err := a.lookup(url.Values{"walletAddress": {wallet}}, developerJWT)
+	if err != nil && !errors.Is(err, ErrAccountNotFound) {
+		return nil, fmt.Errorf("accounts-api GET %s by wallet: %w", accountsLookupPath, err)
 	}
-	return decodeAccount(resp.Body)
+	return acct, err
+}
+
+// lookup is GET /api/v2/server/accounts with the developer JWT, which makes
+// the answer the extended view (with walletAddress). A 404 is
+// ErrAccountNotFound and a 429 is *RateLimitedError.
+//
+// Plain net/http rather than shttp, because shttp drops a failed response's
+// headers and a 429's Retry-After is the one header this call needs. The retry
+// shttp.WithRetry(3) gave the lookups is kept.
+func (a *accountsAPIService) lookup(query url.Values, developerJWT string) (*Account, error) {
+	target := a.baseURL.String() + accountsLookupPath + "?" + query.Encode()
+	for attempt := 1; ; attempt++ {
+		acct, retryable, err := a.lookupOnce(target, developerJWT)
+		if !retryable || attempt >= lookupAttempts {
+			return acct, err
+		}
+		time.Sleep(a.retryDelay * time.Duration(attempt))
+	}
+}
+
+// lookupOnce sends one lookup. retryable is true for a transport failure or a
+// 5xx, the failures shttp retried.
+func (a *accountsAPIService) lookupOnce(target, developerJWT string) (acct *Account, retryable bool, err error) {
+	req, err := http.NewRequest(http.MethodGet, target, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+developerJWT)
+
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, true, err
+	}
+	defer func() {
+		// Drained so the connection is reused: 404 is the common answer in a
+		// bulk run, and shttp read every failed body in full.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}()
+
+	switch code := resp.StatusCode; {
+	case code >= 200 && code < 300:
+		acct, err := decodeAccount(resp.Body)
+		return acct, false, err
+	case code == http.StatusNotFound:
+		return nil, false, ErrAccountNotFound
+	case code == http.StatusTooManyRequests:
+		return nil, false, &RateLimitedError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	default:
+		// The body is v2's {"error":{"code","message"}}, kept for the log.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, code >= 500, fmt.Errorf("status %d: %s", code, body)
+	}
+}
+
+// retryAfter reads a 429's Retry-After, which accounts sends as whole seconds.
+// Anything else (missing, an HTTP date, garbage) is defaultRetryAfter.
+func retryAfter(header string) time.Duration {
+	secs, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || secs < 0 {
+		return defaultRetryAfter
+	}
+	return time.Duration(secs) * time.Second
 }
 
 func decodeAccount(body io.ReadCloser) (*Account, error) {
