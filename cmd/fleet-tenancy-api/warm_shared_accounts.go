@@ -76,6 +76,11 @@ func (*warmSharedAccountsCmd) Usage() string {
 	walk forward instead of re-reading the same head of the list — each run's
 	answers are recorded, and recorded owners drop out of the next run's set.
 
+	Accounts-api allows 60 lookups a minute per IP unless the tenant's license
+	is on its ACCOUNT_LOOKUP_ALLOWED_JWT_CALLER_ADDRESSES. Off that list a run
+	waits out each 429's Retry-After (three tries per owner), so it resolves
+	about 60 owners a minute.
+
 	Exits non-zero if any lookup failed against accounts-api, but only after
 	walking everything — like every batch here, a run that aborted on the first
 	failure would verify almost nothing. Answers obtained before a failure are
