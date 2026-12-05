@@ -259,11 +259,13 @@ func TestShareWorker_UsesDefaultPermissionsNotFull(t *testing.T) {
 }
 
 // liveGrant is the record an upgrade overwrites: unexpired, the default mask,
-// and the document the grantee's glovebox access hangs on.
+// and the document the grantee's glovebox access hangs on. Its expiry is a
+// year from the real clock, so it stays live both for the fixture's fixed
+// clock and for a worker built on time.Now.
 func liveGrant() sacd.ISacdPermissionRecord {
 	return sacd.ISacdPermissionRecord{
 		Permissions: DefaultPermissions(),
-		Expiration:  big.NewInt(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Unix()),
+		Expiration:  big.NewInt(time.Now().AddDate(1, 0, 0).Unix()),
 		TemplateId:  big.NewInt(0),
 		Source:      "ipfs://bafyexisting",
 	}

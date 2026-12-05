@@ -477,12 +477,22 @@ func (s *SharedSignerService) Warm(ctx context.Context, tenantID string, owners 
 	return res, nil
 }
 
+// rateLimitedAttempts bounds how many times one owner is asked while
+// accounts-api answers 429. Its server routes allow 60 lookups a minute per IP
+// unless the license is on ACCOUNT_LOOKUP_ALLOWED_JWT_CALLER_ADDRESSES, and the
+// warm job alone asks 16 at a time. Retry-After is when the minute's window
+// reopens, so a second try normally lands in a fresh one.
+const rateLimitedAttempts = 3
+
+// maxRateLimitWait caps one Retry-After wait at the window it describes.
+const maxRateLimitWait = time.Minute
+
 // lookupSigner returns the signer registered on an owner's kernel account, or
 // "" when the owner has no shared account. A wallet accounts-api does not know
 // is not an error: plenty of vehicles are owned by addresses that never went
 // through it.
 func (s *SharedSignerService) lookupSigner(ctx context.Context, owner, token string) (string, error) {
-	account, err := s.accounts.GetAccountByWallet(owner, token)
+	account, err := s.getAccountByWallet(ctx, owner, token)
 	switch {
 	case errors.Is(err, gateway.ErrAccountNotFound):
 		return "", nil
@@ -493,6 +503,39 @@ func (s *SharedSignerService) lookupSigner(ctx context.Context, owner, token str
 		return "", nil
 	}
 	return account.ProvidedSignerAddress, nil
+}
+
+// getAccountByWallet asks accounts-api about one owner and waits out a 429 for
+// as long as its Retry-After says, up to rateLimitedAttempts tries.
+//
+// It waits only when ctx leaves room for the whole wait. The warm job has no
+// deadline, so it sits out the window and carries on. The request path runs
+// under coldLookupBudget, which a window's wait would outlast, and there the
+// 429 is returned at once as the upstream failure it is. Waiting until the
+// budget ran out would instead turn the owner into "unresolved", which
+// MaySignFor reads as a denial — a rate limit reported as "this owner has not
+// authorized you", the exact collapse ErrSignerNotAuthorized exists to prevent.
+func (s *SharedSignerService) getAccountByWallet(ctx context.Context, owner, token string) (*gateway.Account, error) {
+	for attempt := 1; ; attempt++ {
+		account, err := s.accounts.GetAccountByWallet(owner, token)
+		var limited *gateway.RateLimitedError
+		if !errors.As(err, &limited) || attempt >= rateLimitedAttempts {
+			return account, err
+		}
+		wait := min(limited.RetryAfter, maxRateLimitWait)
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < wait {
+			return account, err
+		}
+		s.logger.Debug().Str("owner", owner).Int("attempt", attempt).Dur("retry_after", wait).
+			Msg("accounts-api rate limited the lookup; waiting for its window to reopen")
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 func (s *SharedSignerService) check(ctx context.Context, tenantID, ownerAddress string) (bool, error) {
