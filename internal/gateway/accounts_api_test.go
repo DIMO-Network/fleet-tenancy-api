@@ -106,6 +106,40 @@ func TestLookups_404IsErrAccountNotFound(t *testing.T) {
 	assert.EqualValues(t, 2, calls.Load(), "a 404 is an answer, not retried")
 }
 
+// Only accounts' own not_found means "no account". A 404 from anything else
+// (accounts rolled back to a build without /api/v2, a wrong
+// ACCOUNTS_API_ENDPOINT, a proxy's page) says nothing about the owner, and
+// read as "no account" the signer gate would store it as a 24-hour negative.
+func TestLookups_404WithoutNotFoundCodeIsAFailure(t *testing.T) {
+	for name, handle := range map[string]http.HandlerFunc{
+		"html page": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, "<!DOCTYPE html><html><body>404: This page could not be found.</body></html>")
+		},
+		"empty body": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		},
+		"another code": func(w http.ResponseWriter, _ *http.Request) {
+			v2Error(w, http.StatusNotFound, "route_not_found", "no such route")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, calls := accountsServer(t, handle)
+
+			_, err := svc.GetAccountByEmail(testEmail, testJWT)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrAccountNotFound)
+			assert.Contains(t, err.Error(), "404")
+
+			_, err = svc.GetAccountByWallet(testWallet, testJWT)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrAccountNotFound)
+			assert.EqualValues(t, 2, calls.Load(), "a 4xx is an answer, not retried")
+		})
+	}
+}
+
 // An ambiguous email is 409 now. It is a failure, as v1's 400 was, never
 // "not found" (which would make provisioning try to create the account).
 func TestLookups_409IsAFailure(t *testing.T) {

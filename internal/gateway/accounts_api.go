@@ -183,8 +183,8 @@ func (a *accountsAPIService) GetAccountByWallet(wallet, developerJWT string) (*A
 }
 
 // lookup is GET /api/v2/server/accounts with the developer JWT, which makes
-// the answer the extended view (with walletAddress). A 404 is
-// ErrAccountNotFound and a 429 is *RateLimitedError.
+// the answer the extended view (with walletAddress). Accounts' 404 not_found
+// is ErrAccountNotFound and a 429 is *RateLimitedError.
 //
 // Plain net/http rather than shttp, because shttp drops a failed response's
 // headers and a 429's Retry-After is the one header this call needs. The retry
@@ -226,7 +226,16 @@ func (a *accountsAPIService) lookupOnce(target, developerJWT string) (acct *Acco
 		acct, err := decodeAccount(resp.Body)
 		return acct, false, err
 	case code == http.StatusNotFound:
-		return nil, false, ErrAccountNotFound
+		// Only accounts' own {"error":{"code":"not_found"}} means no account.
+		// Any other 404 (accounts rolled back to a build without /api/v2, a
+		// wrong ACCOUNTS_API_ENDPOINT, a proxy's page) says nothing about the
+		// owner, and read as "no account" the signer gate would store it as a
+		// negative for a day.
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if v2ErrorCode(body) == "not_found" {
+			return nil, false, ErrAccountNotFound
+		}
+		return nil, false, fmt.Errorf("status %d without accounts' not_found: %.256s", code, body)
 	case code == http.StatusTooManyRequests:
 		return nil, false, &RateLimitedError{RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
 	default:
@@ -234,6 +243,20 @@ func (a *accountsAPIService) lookupOnce(target, developerJWT string) (acct *Acco
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return nil, code >= 500, fmt.Errorf("status %d: %s", code, body)
 	}
+}
+
+// v2ErrorCode is the code of accounts' v2 error body, {"error":{"code","message"}},
+// or "" for any other body.
+func v2ErrorCode(body []byte) string {
+	var parsed struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return ""
+	}
+	return parsed.Error.Code
 }
 
 // retryAfter reads a 429's Retry-After, which accounts sends as whole seconds.
