@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: dimozone/fleet-tenancy-api
   pullPolicy: IfNotPresent
-  tag: 8f544de
+  tag: ad54049
 imagePullSecrets: []
 nameOverride: ''
 fullnameOverride: ''
@@ -105,8 +105,5 @@ serviceMonitor:
   interval: 30s
 grafanaDashboard:
   enabled: true
-
-# Linkerd identities admitted to the webhook port (templates/linkerd-policy.yaml): only the Gateway's Traefik
-# pods, which carry Postmark's requests in.
 webhookClientIdentities:
   - traefik.ingress.serviceaccount.identity.linkerd.cluster.local
