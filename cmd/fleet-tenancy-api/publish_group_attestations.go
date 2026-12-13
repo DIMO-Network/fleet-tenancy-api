@@ -18,8 +18,7 @@ import (
 // of /v1/authz).
 //
 // The pod must be meshed: minting a developer JWT resolves the redirect URI
-// through identity-api, which 403s unmeshed callers. The chart's CronJob
-// wrapper owns the linkerd proxy shutdown, or the job never terminates.
+// through identity-api, which 403s unmeshed callers.
 type publishGroupAttestationsCmd struct {
 	logger   zerolog.Logger
 	settings config.Settings
