@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: dimozone/fleet-tenancy-api
   pullPolicy: IfNotPresent
-  tag: b350ddd
+  tag: 731e19e
 imagePullSecrets: []
 nameOverride: ''
 fullnameOverride: ''
