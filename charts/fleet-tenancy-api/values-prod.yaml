@@ -42,21 +42,6 @@ env:
   CHAIN_ID: '137'
   SACD_ADDRESS: '0x3c152B5d96769661008Ff404224d6530FCAC766d'
   SYNTHETIC_NFT_ADDRESS: '0x4804e8D1661cd1a1e5dDdE1ff458A7f878c0aC6D'
-ingress:
-  enabled: true
-  className: nginx
-  linkerdClientIdentities:
-    - traefik.ingress.serviceaccount.identity.linkerd.cluster.local
-  annotations:
-    nginx.ingress.kubernetes.io/auth-tls-secret: ingress/cf-origin-ca
-    nginx.ingress.kubernetes.io/auth-tls-verify-client: 'on'
-    external-dns.alpha.kubernetes.io/hostname: fleet-tenancy-webhooks.dimo.co
-  hosts:
-    - host: fleet-tenancy-webhooks.dimo.co
-      paths:
-        - path: /webhooks/postmark
-          pathType: Exact
-  tls: []
 service:
   type: ClusterIP
   ports:
@@ -107,7 +92,12 @@ serviceMonitor:
 grafanaDashboard:
   enabled: true
 
-# Public entry on the shared Gateway (templates/httproute.yaml); the Ingress stays until the switch.
+# Linkerd identities admitted to the webhook port (templates/linkerd-policy.yaml): only the Gateway's Traefik
+# pods, which carry Postmark's requests in.
+webhookClientIdentities:
+  - traefik.ingress.serviceaccount.identity.linkerd.cluster.local
+
+# Public entry on the shared Gateway (templates/httproute.yaml).
 route:
   enabled: true
   hostnames:
