@@ -47,7 +47,6 @@ ingress:
   enabled: false
   className: nginx
   linkerdClientIdentities:
-    - ingress-ingress-nginx.ingress.serviceaccount.identity.linkerd.cluster.local
     - traefik.ingress.serviceaccount.identity.linkerd.cluster.local
   annotations:
     nginx.ingress.kubernetes.io/auth-tls-secret: ingress/cf-origin-ca
