@@ -106,3 +106,13 @@ serviceMonitor:
   interval: 30s
 grafanaDashboard:
   enabled: true
+
+# Public entry on the shared Gateway (templates/httproute.yaml); the Ingress stays until the switch.
+route:
+  enabled: true
+  hostnames:
+  - fleet-tenancy-webhooks.dimo.co
+  paths:
+  - path: /webhooks/postmark
+    type: Exact
+  port: 8087
