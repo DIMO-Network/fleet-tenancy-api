@@ -15,13 +15,13 @@ RUN make build COMMIT=${COMMIT_HASH}
 
 # busybox, not distroless, and the shell is the reason.
 #
-# Every DIMO Job and CronJob has to shut the linkerd proxy down by hand —
-# `wget --post-data '' http://localhost:4191/shutdown` — because an injected
-# proxy outlives the main container and the pod would otherwise never
-# terminate. Meshing is not optional either: identity-api authorises on mesh
-# identity and returns 403 to an unmeshed caller. A distroless image has neither
-# a shell nor wget, which leaves any Job here with no way to finish. The backfill
-# has to run as one, so this matters in practice, not in theory.
+# The chart's CronJobs run their `script` under /bin/sh, and so do the Job
+# manifests in docs/ (the backfill among them). A distroless image has no
+# shell, which leaves none of them a way to run. (The linkerd proxy no longer
+# needs a manual wget shutdown: since Linkerd edge-26.12.3 on 2026-12-13 it is a
+# native sidecar, which kubelet stops when the main container exits. Meshing is
+# still required: identity-api authorises on mesh identity and returns 403 to an
+# unmeshed caller.)
 #
 # The trade is a shell in the image. That is the standing org trade-off, matching
 # kaufmann-oracle and fleet-lite-app, and consistency is worth more here than a

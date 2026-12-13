@@ -55,18 +55,16 @@ spec:
           # The tenant is Kaufmann. Change it for another tenant; the owner set
           # is the same either way, only the credential the lookups
           # authenticate with differs.
-          # Being meshed costs the proxy-outlives-container hang: the sidecar
-          # keeps running after the binary exits and the Job never completes.
-          # The same shutdown POST the publish-group-attestations cronjob uses,
-          # with the exit code preserved across it so a real failure still
-          # fails the Job.
+          # The proxy is a native sidecar (Linkerd edge-26.12.3, since
+          # 2026-12-13), so kubelet stops it when the binary exits and the Job
+          # completes on its own. The exit code is preserved so a real failure
+          # still fails the Job.
           command:
             - /bin/sh
             - -c
             - |
               /fleet-tenancy-api warm-shared-accounts -tenant 7be1ab9e-9286-4a8f-b45f-15f25ee4da77
               code=$?
-              wget -q -O- --post-data='' http://localhost:4191/shutdown >/dev/null 2>&1 || true
               exit $code
           resources:
             requests: {cpu: 50m, memory: 128Mi}
