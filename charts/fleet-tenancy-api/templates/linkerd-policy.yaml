@@ -1,4 +1,4 @@
-{{- if .Values.ingress.enabled -}}
+{{- if dig "enabled" false (.Values.route | default dict) -}}
 # Linkerd authorization for the public webhook port.
 #
 # The prod namespace sets config.linkerd.io/default-inbound-policy: deny, so
@@ -20,9 +20,9 @@
 #
 # The authorization is deliberately TIGHTER than the shared http-port-access,
 # which also admits every prod workload and the default service account. This
-# port exists solely for Postmark arriving through the ingress controller, so
-# only the ingress controller's identity is admitted. Nothing in-cluster has
-# any business calling it.
+# port exists solely for Postmark arriving through the Gateway (Traefik), so
+# only Traefik's identity is admitted (webhookClientIdentities). Nothing
+# in-cluster has any business calling it.
 apiVersion: policy.linkerd.io/v1beta1
 kind: Server
 metadata:
@@ -50,5 +50,5 @@ spec:
   client:
     meshTLS:
       identities:
-        {{- toYaml .Values.ingress.linkerdClientIdentities | nindent 8 }}
+        {{- toYaml .Values.webhookClientIdentities | nindent 8 }}
 {{- end }}
