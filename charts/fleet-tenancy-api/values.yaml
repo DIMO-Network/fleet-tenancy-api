@@ -89,6 +89,8 @@ cronJobs:
   - name: publish-group-attestations
     enabled: true
     schedule: '*/10 * * * *'
+    successfulJobsHistoryLimit: 1
+    ttlSecondsAfterFinished: 300
     script: |
       /fleet-tenancy-api publish-group-attestations
   - name: reconcile-vehicles
