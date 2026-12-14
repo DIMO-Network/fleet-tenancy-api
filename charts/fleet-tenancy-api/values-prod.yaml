@@ -11,8 +11,15 @@ serviceAccount:
   annotations: {}
   name: ''
 podAnnotations: {}
-podSecurityContext: {}
-securityContext: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1001
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - all
 env:
   ENVIRONMENT: prod
   LOG_LEVEL: info
