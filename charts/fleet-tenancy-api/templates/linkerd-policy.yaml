@@ -2,7 +2,8 @@
 # Linkerd authorization for the public webhook port.
 #
 # The prod namespace sets config.linkerd.io/default-inbound-policy: deny, so
-# every port is refused unless a Server + ServerAuthorization admits it. The
+# every port is refused unless a Server + an authorization (AuthorizationPolicy)
+# admits it. The
 # cluster's shared policies are keyed by PORT NAME — namespace-wide Servers
 # named http-port, https-port, grpc-port and metrics-port select every pod and
 # match the port names `http`, `https`, `grpc` and `mon-http`.
@@ -23,7 +24,14 @@
 # port exists solely for Postmark arriving through the Gateway (Traefik), so
 # only Traefik's identity is admitted (webhookClientIdentities). Nothing
 # in-cluster has any business calling it.
-apiVersion: policy.linkerd.io/v1beta1
+#
+# AuthorizationPolicy needs BOTH refs to keep the old ServerAuthorization's
+# scope: a ServerAuthorization without `networks` only admits clients from
+# Linkerd's clusterNetworks, while an AuthorizationPolicy without a
+# NetworkAuthentication admits every network (linkerd2 policy-controller).
+# The NetworkAuthentication is the chart's own, so it never collides with the
+# namespace-wide `cluster-networks` in cluster-helm-charts' rules-prod.yaml.
+apiVersion: policy.linkerd.io/v1beta3
 kind: Server
 metadata:
   name: {{ include "fleet-tenancy-api.fullname" . }}-webhook
@@ -51,4 +59,48 @@ spec:
     meshTLS:
       identities:
         {{- toYaml .Values.webhookClientIdentities | nindent 8 }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: MeshTLSAuthentication
+metadata:
+  name: {{ include "fleet-tenancy-api.fullname" . }}-webhook-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "fleet-tenancy-api.labels" . | nindent 4 }}
+spec:
+  identities:
+    {{- toYaml .Values.webhookClientIdentities | nindent 4 }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: NetworkAuthentication
+metadata:
+  name: {{ include "fleet-tenancy-api.fullname" . }}-cluster-networks
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "fleet-tenancy-api.labels" . | nindent 4 }}
+spec:
+  networks:
+    {{- range .Values.linkerdClusterNetworks }}
+    - cidr: {{ . }}
+    {{- end }}
+---
+apiVersion: policy.linkerd.io/v1alpha1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ include "fleet-tenancy-api.fullname" . }}-webhook-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "fleet-tenancy-api.labels" . | nindent 4 }}
+spec:
+  targetRef:
+    group: policy.linkerd.io
+    kind: Server
+    name: {{ include "fleet-tenancy-api.fullname" . }}-webhook
+  requiredAuthenticationRefs:
+    - group: policy.linkerd.io
+      kind: MeshTLSAuthentication
+      name: {{ include "fleet-tenancy-api.fullname" . }}-webhook-access
+    - group: policy.linkerd.io
+      kind: NetworkAuthentication
+      name: {{ include "fleet-tenancy-api.fullname" . }}-cluster-networks
 {{- end }}
