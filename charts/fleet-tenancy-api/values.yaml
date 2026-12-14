@@ -107,3 +107,8 @@ grafanaDashboard:
   enabled: true
 webhookClientIdentities:
   - traefik.ingress.serviceaccount.identity.linkerd.cluster.local
+# Linkerd's clusterNetworks (linkerd-config / --cluster-networks): the client networks the webhook
+# authorization admits, matching what a ServerAuthorization without `networks` allowed.
+linkerdClusterNetworks:
+  - 10.0.0.0/8
+  - 172.16.0.0/12
