@@ -2,7 +2,7 @@ replicaCount: 1
 image:
   repository: dimozone/fleet-tenancy-api
   pullPolicy: IfNotPresent
-  tag: de4eeb8
+  tag: 7ed3d6d
 imagePullSecrets: []
 nameOverride: ''
 fullnameOverride: ''
@@ -89,6 +89,8 @@ cronJobs:
   - name: publish-group-attestations
     enabled: true
     schedule: '*/10 * * * *'
+    successfulJobsHistoryLimit: 1
+    ttlSecondsAfterFinished: 300
     script: |
       /fleet-tenancy-api publish-group-attestations
   - name: reconcile-vehicles
