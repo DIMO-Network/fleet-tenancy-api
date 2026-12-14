@@ -45,21 +45,6 @@ spec:
   port: webhook
   proxyProtocol: HTTP/1
 ---
-apiVersion: policy.linkerd.io/v1beta1
-kind: ServerAuthorization
-metadata:
-  name: {{ include "fleet-tenancy-api.fullname" . }}-webhook-access
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "fleet-tenancy-api.labels" . | nindent 4 }}
-spec:
-  server:
-    name: {{ include "fleet-tenancy-api.fullname" . }}-webhook
-  client:
-    meshTLS:
-      identities:
-        {{- toYaml .Values.webhookClientIdentities | nindent 8 }}
----
 apiVersion: policy.linkerd.io/v1alpha1
 kind: MeshTLSAuthentication
 metadata:
