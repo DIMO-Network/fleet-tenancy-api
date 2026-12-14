@@ -14,6 +14,15 @@
   collected before anyone looks — which is exactly how fleet-lite's
   sync-vehicles skipped a customer silently for three days.
 
+  publish-group-attestations goes the other way: it runs every 10 minutes and
+  keeps nothing worth reading after the run (its outcome is in logs and metrics),
+  so it keeps one Job and collects its pod after 5 minutes. A finished pod keeps
+  its IP in its status, and a running pod that is later given the same IP is
+  looked up by meshed callers as the finished one: they lose its identity and
+  the receiving proxy's deny-by-default policy refuses them (Prometheus scrapes
+  show up as targets down with 403). At the 1-hour default this job held about
+  three such IPs at all times.
+
   NOTE: rationale lives here, not in values.yaml. The version-bump workflow
   round-trips values.yaml through a YAML parser and strips every comment in it.
 */}}
