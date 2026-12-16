@@ -56,14 +56,17 @@ service:
       port: 8084
       targetPort: http
       protocol: TCP
+      appProtocol: http
     webhook:
       port: 8087
       targetPort: webhook
       protocol: TCP
+      appProtocol: http
     mon-http:
       port: 8085
       targetPort: mon-http
       protocol: TCP
+      appProtocol: http
 ports:
   - name: http
     containerPort: 8084
