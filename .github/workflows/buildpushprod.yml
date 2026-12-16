@@ -10,6 +10,8 @@ jobs:
     runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -24,12 +26,45 @@ jobs:
         id: slug
         run: echo "BUILD_TAG=$(echo ${GITHUB_SHA} | cut -c1-7)" >> $GITHUB_OUTPUT
 
+      # dimozone SHA tags are immutable, and main's dev build pushes :<sha7> for
+      # every commit on main. For such a commit, wait for that image and promote
+      # it: building here would take the tag first and fail the dev build. Only a
+      # tag on a commit that never reached main builds its own image.
+      - name: Find the dev image of this commit
+        id: existing
+        env:
+          IMAGE: dimozone/fleet-tenancy-api:${{ steps.slug.outputs.BUILD_TAG }}
+        run: |
+          git fetch --no-tags --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "$GITHUB_SHA is not on main: building it here"
+            echo "found=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          for i in $(seq 1 60); do
+            if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
+              echo "found $IMAGE"
+              echo "found=true" >> $GITHUB_OUTPUT
+              exit 0
+            fi
+            echo "waiting for $IMAGE from buildpushdev ($i/60)"
+            sleep 30
+          done
+          echo "::error::No $IMAGE after 30 minutes, but the commit is on main: check the buildpushdev run for it."
+          exit 1
+
+      - name: Point latest at the dev image
+        if: steps.existing.outputs.found == 'true'
+        run: docker buildx imagetools create -t dimozone/fleet-tenancy-api:latest dimozone/fleet-tenancy-api:${{ steps.slug.outputs.BUILD_TAG }}
+
       - uses: actions/setup-go@v6
+        if: steps.existing.outputs.found != 'true'
         with:
           go-version: '1.27'
           cache: false
 
       - name: Build and push
+        if: steps.existing.outputs.found != 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
