@@ -12,7 +12,9 @@
   licence identity-api cannot answer for will not answer on a retry either, and
   a three-day TTL because the 1-hour default means a nightly failure is
   collected before anyone looks — which is exactly how fleet-lite's
-  sync-vehicles skipped a customer silently for three days.
+  sync-vehicles skipped a customer silently for three days. It keeps no
+  successful Job (successfulJobsHistoryLimit 0): only failures need reading,
+  and a kept pod's IP confuses Linkerd once a running pod reuses it.
 
   publish-group-attestations goes the other way: it runs every 10 minutes and
   keeps nothing worth reading after the run (its outcome is in logs and metrics),
