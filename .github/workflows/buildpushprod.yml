@@ -22,21 +22,35 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Get short SHA
-        id: slug
-        run: echo "BUILD_TAG=$(echo ${GITHUB_SHA} | cut -c1-7)" >> $GITHUB_OUTPUT
-
       # dimozone SHA tags are immutable, and main's dev build pushes :<sha7> for
-      # every commit on main. For such a commit, wait for that image and promote
-      # it: building here would take the tag first and fail the dev build. Only a
-      # tag on a commit that never reached main builds its own image.
-      - name: Find the dev image of this commit
+      # every commit on main except the bot's "Update Image Version" commits,
+      # which only touch the chart values. A tag on main (usually on such a bot
+      # commit) deploys the image of the newest commit that changed anything
+      # else, so prod runs what dev ran and never re-pushes its tag. Only a tag
+      # on a commit that never reached main builds its own image.
+      - name: Find the commit whose image this tag deploys
+        id: slug
+        env:
+          CHART: charts/fleet-tenancy-api
+        run: |
+          git fetch --no-tags --quiet origin main
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            sha=$(git log --first-parent -1 --format=%H "$GITHUB_SHA" -- . \
+              ":(exclude)${CHART}/values.yaml" ":(exclude)${CHART}/values-prod.yaml")
+            echo "ON_MAIN=true" >> $GITHUB_OUTPUT
+          else
+            sha="$GITHUB_SHA"
+            echo "ON_MAIN=false" >> $GITHUB_OUTPUT
+          fi
+          echo "BUILD_TAG=${sha:0:7}" >> $GITHUB_OUTPUT
+          echo "${GITHUB_REF_NAME} deploys the image of ${sha:0:7}"
+
+      - name: Find the dev image of that commit
         id: existing
         env:
           IMAGE: dimozone/fleet-tenancy-api:${{ steps.slug.outputs.BUILD_TAG }}
         run: |
-          git fetch --no-tags --quiet origin main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+          if [ "${{ steps.slug.outputs.ON_MAIN }}" != "true" ]; then
             echo "$GITHUB_SHA is not on main: building it here"
             echo "found=false" >> $GITHUB_OUTPUT
             exit 0
@@ -50,7 +64,7 @@ jobs:
             echo "waiting for $IMAGE from buildpushdev ($i/60)"
             sleep 30
           done
-          echo "::error::No $IMAGE after 30 minutes, but the commit is on main: check the buildpushdev run for it."
+          echo "::error::No $IMAGE after 30 minutes: check the buildpushdev run for that commit."
           exit 1
 
       - name: Point latest at the dev image
