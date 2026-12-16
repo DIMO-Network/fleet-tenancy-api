@@ -107,6 +107,7 @@ cronJobs:
     enabled: true
     schedule: 0 4 * * *
     backoffLimit: 0
+    successfulJobsHistoryLimit: 0
     ttlSecondsAfterFinished: 259200
     script: |
       /fleet-tenancy-api reconcile-vehicles
