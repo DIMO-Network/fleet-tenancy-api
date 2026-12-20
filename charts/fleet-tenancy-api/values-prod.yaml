@@ -35,10 +35,10 @@ env:
   JWT_KEY_SET_URL: https://auth.dimo.zone/keys
   DIMO_AUTH_URL: https://auth.dimo.zone
   TOKEN_EXCHANGE_URL: https://token-exchange-api.dimo.zone
-  IDENTITY_API_ENDPOINT: http://identity-api-prod.prod.svc.cluster.local:8080/query
+  IDENTITY_API_ENDPOINT: https://identity-api.dimo.zone/query
   ACCOUNTS_API_ENDPOINT: https://accounts.dimo.org
   VEHICLE_NFT_ADDRESS: '0xbA5738a18d83D41847dfFbDC6101d37C69c9B0cF'
-  ATTEST_API_URL: http://dis-prod-attest.prod.svc.cluster.local:8080
+  ATTEST_API_URL: https://attest.dimo.zone
   PROVISION_EMAIL_FROM: no-reply@dimo.co
   POSTMARK_PROVISION_TEMPLATE_ALIAS: fleet-access-granted
   FLEET_APP_BASE_URL: https://fleets.dimo.co
