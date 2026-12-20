@@ -5,6 +5,7 @@ import (
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/controllers"
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/gateway"
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/service"
+	"github.com/DIMO-Network/server-garage/pkg/fibercommon"
 	"github.com/DIMO-Network/shared/pkg/db"
 	"github.com/gofiber/fiber/v2"
 	fiberrecover "github.com/gofiber/fiber/v2/middleware/recover"
@@ -44,6 +45,7 @@ func WebhookApp(settings *config.Settings, logger *zerolog.Logger, pdb *db.Store
 		},
 		DisableStartupMessage: true,
 	})
+	app.Use(fibercommon.DecompressionLimit(0))
 	app.Use(fiberrecover.New(fiberrecover.Config{EnableStackTrace: true}))
 
 	// The ingress needs something to health-check that is not the webhook

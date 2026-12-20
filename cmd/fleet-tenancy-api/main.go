@@ -14,6 +14,7 @@ import (
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/gateway"
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/service"
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/sharing"
+	"github.com/DIMO-Network/server-garage/pkg/fibercommon"
 	"github.com/DIMO-Network/shared/pkg/db"
 	ssettings "github.com/DIMO-Network/shared/pkg/settings"
 	"github.com/gofiber/fiber/v2"
@@ -151,6 +152,7 @@ func main() {
 	}
 	go func() {
 		mon := fiber.New(fiber.Config{DisableStartupMessage: true})
+		mon.Use(fibercommon.DecompressionLimit(0))
 		mon.Get("/", func(_ *fiber.Ctx) error { return nil })
 		mon.Get("/metrics", adaptor.HTTPHandler(promhttp.Handler()))
 		logger.Info().Int("port", monitoringPort).Msg("starting monitoring listener")

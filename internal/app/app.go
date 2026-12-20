@@ -26,6 +26,7 @@ import (
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/gateway"
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/service"
 	"github.com/DIMO-Network/fleet-tenancy-api/internal/sharing"
+	"github.com/DIMO-Network/server-garage/pkg/fibercommon"
 	"github.com/DIMO-Network/shared/pkg/db"
 	jwtware "github.com/gofiber/contrib/jwt"
 	"github.com/gofiber/fiber/v2"
@@ -50,6 +51,7 @@ func App(settings *config.Settings, logger *zerolog.Logger, commitHash string, p
 		},
 		DisableStartupMessage: true,
 	})
+	app.Use(fibercommon.DecompressionLimit(0))
 	app.Use(fiberrecover.New(fiberrecover.Config{EnableStackTrace: true}))
 	// Registered before every route, including /health, so a probe that starts
 	// failing is visible in the same place as everything else. See metrics.go
